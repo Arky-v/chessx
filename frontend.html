@@ -481,8 +481,8 @@
             <i class="fa-solid fa-globe"></i>
           </div>
           <div>
-            <h3 class="font-extrabold text-base text-white">Online Lobby</h3>
-            <p class="text-[11px] text-neutral-400">Enter opponent username to start</p>
+            <h3 class="font-extrabold text-base text-white">Online 1v1 Lobby</h3>
+            <p class="text-[11px] text-neutral-400">Real cross-device WebSocket match</p>
           </div>
         </div>
         <button id="btn-close-online-modal" class="text-neutral-400 hover:text-white px-2 py-1 rounded">
@@ -497,11 +497,11 @@
         </div>
         <div>
           <label class="text-[10px] font-bold uppercase text-neutral-400 block mb-1">Opponent Username</label>
-          <input id="online-opponent-username" type="text" maxlength="24" placeholder="Enter opponent username" class="w-full bg-[#312e2b] border border-white/10 rounded-lg px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#81b64c]" />
+          <input id="online-opponent-username" type="text" maxlength="24" placeholder="e.g. FriendName" class="w-full bg-[#312e2b] border border-white/10 rounded-lg px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#81b64c]" />
         </div>
         <div>
-          <label class="text-[10px] font-bold uppercase text-neutral-400 block mb-1">Room Code (for cross-device 1v1)</label>
-          <input id="online-room-code" type="text" maxlength="24" placeholder="Defaults to your username" class="w-full bg-[#312e2b] border border-white/10 rounded-lg px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#81b64c]" />
+          <label class="text-[10px] font-bold uppercase text-neutral-400 block mb-1">Shared Room Code (must match on both devices)</label>
+          <input id="online-room-code" type="text" maxlength="24" placeholder="e.g. rook-match-1" class="w-full bg-[#312e2b] border border-white/10 rounded-lg px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[#81b64c]" />
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
@@ -524,7 +524,7 @@
       </div>
 
       <button id="btn-start-online-game" class="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#93c95c] text-white font-extrabold text-sm shadow-lg transition">
-        Challenge Player
+        Connect & Challenge Player
       </button>
     </div>
   </div>
@@ -771,15 +771,15 @@ function computeBestMove(g, bot) {
   }
   const isWhite = g.turn() === 'w';
   const limitMs = bot.thinkLimitMs || (bot.elo > 2200 ? 15000 : null);
-  const deadline = limitMs ? Date.now() + limitMs : null; // 15s max think time for >2200 / NM / Advanced 3
+  const deadline = limitMs ? Date.now() + limitMs : null;
   const maxDepth = Math.min(bot.depth, 3);
   let bestMoves = moves.map(m => ({ move: m, score: 0 }));
 
   for (let d = 1; d <= maxDepth; d++) {
-    if (Date.now() > deadline) break;
+    if (deadline && Date.now() > deadline) break;
     const scored = [];
     for (const m of moves) {
-      if (Date.now() > deadline) break;
+      if (deadline && Date.now() > deadline) break;
       g.move(m);
       const val = minimax(g, d - 1, -Infinity, Infinity, !isWhite, d === maxDepth && bot.quiescence, deadline);
       g.undo();
@@ -799,11 +799,11 @@ function computeBestMove(g, bot) {
 }
 
 /* ============================================================================
-   5. GLOBAL STATE & 10x10 ZENITH ENGINE
+   5. GLOBAL STATE & 10x10 / 12x12 ZENITH ENGINE
 ============================================================================ */
 const boardEl = document.getElementById('chess-board');
 let game = new Chess();
-let appMode = 'menu'; // 'menu' | 'setup' | 'editor' | 'game' | '10x10'
+let appMode = 'menu';
 let selectedBot = ALL_BOTS.find(b => b.id === 'i1') || ALL_BOTS[0];
 let chosenColorPref = 'w';
 let playerColor = 'w';
@@ -822,11 +822,13 @@ let isOnlineMode = false;
 let onlineSelfName = 'You';
 let onlineOpponentName = 'Opponent';
 let onlineRoomCode = 'default-room';
-let onlineChannel = null;
 let onlineSocket = null;
-const ONLINE_WS_URL = window.CHESSX_WS_URL || '';
-let setupBoardSize = 8; // 8, 10, or 12
-let editorBoardSize = 8; // 8, 10, or 12
+let onlineSocketConnected = false;
+const STORAGE_WS_KEY = 'chessx_ws_url_v1';
+const DEFAULT_ONLINE_WS_URL = 'wss://chessx-r8ic.onrender.com';
+let onlineWsUrl = (window.CHESSX_WS_URL || DEFAULT_ONLINE_WS_URL || localStorage.getItem(STORAGE_WS_KEY) || '').trim();
+let setupBoardSize = 8;
+let editorBoardSize = 8;
 
 // Editor state
 let editorBoard = Array.from({ length: 8 }, () => Array(8).fill(null));
@@ -840,28 +842,13 @@ let turn10 = 'w';
 let hist10 = [];
 let pendingZenithAwaken = null;
 let dogTurnTargets = new Map();
-function getBoardSize() {
-  if (isEditorMode) return editorBoardSize;
-  if (setupBoardSize === 12 && appMode === '12x12') return 12;
-  if (is10x10Mode) return boardSize10;
-  return 8;
-}
 let boardSize10 = 10;
 
-function filesForSize(size) {
-  return size === 12 ? FILES_12 : FILES_10;
-}
-
-function sq10Name(r, c, size = boardSize10) {
-  const files = filesForSize(size);
-  return files[c] + (size - r);
-}
-
+function filesForSize(size) { return size === 12 ? FILES_12 : FILES_10; }
+function sq10Name(r, c, size = boardSize10) { return filesForSize(size)[c] + (size - r); }
 function rc10FromSq(sq, size = boardSize10) {
   const files = filesForSize(size);
-  const file = sq[0];
-  const rank = parseInt(sq.slice(1), 10);
-  return { c: files.indexOf(file), r: size - rank };
+  return { c: files.indexOf(sq[0]), r: size - parseInt(sq.slice(1), 10) };
 }
 
 function createDefault10Board() {
@@ -888,9 +875,7 @@ function createDefault12Board() {
   return board;
 }
 
-function clone10Board(board) {
-  return board.map(row => row.map(p => p ? { ...p } : null));
-}
+function clone10Board(board) { return board.map(row => row.map(p => p ? { ...p } : null)); }
 
 function rollDogTargetsForTurn(board, turnColor) {
   const size = board.length;
@@ -913,21 +898,16 @@ function rollDogTargetsForTurn(board, turnColor) {
         const j = Math.floor(Math.random() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
-      const picked = pool.slice(0, 10).map(item => ({
-        from: sq10Name(r, c, size),
-        to: sq10Name(item.r, item.c, size),
-        fromR: r,
-        fromC: c,
-        toR: item.r,
-        toC: item.c,
-        captured: item.captured
-      }));
-      dogTurnTargets.set(`${r},${c}`, picked);
+      dogTurnTargets.set(`${r},${c}`, pool.slice(0, 10).map(item => ({
+        from: sq10Name(r, c, size), to: sq10Name(item.r, item.c, size),
+        fromR: r, fromC: c, toR: item.r, toC: item.c, captured: item.captured
+      })));
     }
   }
 }
 
 function init10x10Game(customBoard = null, startTurn = 'w', offlineFriend = false, size = 10) {
+  isOnlineMode = false;
   boardSize10 = size;
   b10 = customBoard ? clone10Board(customBoard) : (size === 12 ? createDefault12Board() : createDefault10Board());
   turn10 = startTurn;
@@ -1004,15 +984,7 @@ function getPseudoMoves10(board, r, c) {
     for (const item of rolled) {
       const tgt = board[item.toR] && board[item.toR][item.toC];
       if (!tgt || tgt.color !== p.color) {
-        moves.push({
-          from: sq10Name(r, c, size),
-          to: sq10Name(item.toR, item.toC, size),
-          fromR: r,
-          fromC: c,
-          toR: item.toR,
-          toC: item.toC,
-          captured: tgt ? tgt.type : null
-        });
+        moves.push({ from: sq10Name(r, c, size), to: sq10Name(item.toR, item.toC, size), fromR: r, fromC: c, toR: item.toR, toC: item.toC, captured: tgt ? tgt.type : null });
       }
     }
   } else if (p.type === 'z') {
@@ -1032,7 +1004,7 @@ function getPseudoMoves10(board, r, c) {
   return moves.filter(m => !seen.has(m.to) && seen.add(m.to));
 }
 
-function executeMove10(m, promoType = null, zenithForm = null) {
+function executeMove10(m, promoType = null, zenithForm = null, fromRemote = false) {
   const size = b10.length;
   const p = b10[m.fromR][m.fromC];
   if (!p) return;
@@ -1059,6 +1031,10 @@ function executeMove10(m, promoType = null, zenithForm = null) {
   hist10.push(`${p.type.toUpperCase()}${captured ? 'x' : ''}${m.to}`);
   playSound(captured ? 'capture' : 'move');
 
+  if (!fromRemote && isOnlineMode) {
+    sendOnlineMessage({ type: 'move10', move: m, promoType: promoType || null, zenithForm: zenithForm || null });
+  }
+
   if (captured && captured.type === 'k') {
     isGameActive = false;
     playSound('gameover');
@@ -1069,8 +1045,8 @@ function executeMove10(m, promoType = null, zenithForm = null) {
   }
 
   if (canAwaken) {
-    if ((isOfflineFriend || p.color === playerColor) && !zenithForm) {
-      pendingZenithAwaken = { p };
+    if (!fromRemote && (isOfflineFriend || p.color === playerColor) && !zenithForm) {
+      pendingZenithAwaken = { p, move: m, promoType };
       document.getElementById('zenith-modal').classList.remove('hidden');
       renderBoard();
       renderMoveHistory10();
@@ -1085,10 +1061,11 @@ function executeMove10(m, promoType = null, zenithForm = null) {
   rollDogTargetsForTurn(b10, turn10);
   renderBoard();
   renderMoveHistory10();
-  if (isGameActive && !isOfflineFriend && turn10 !== playerColor) triggerAiMove10();
+  if (isGameActive && !isOfflineFriend && !isOnlineMode && turn10 !== playerColor) triggerAiMove10();
 }
 
 function triggerAiMove10() {
+  if (isOnlineMode) return;
   const size = b10.length;
   isAiThinking = true;
   updatePlayerBars();
@@ -1129,7 +1106,7 @@ function switchView(mode) {
 
 function updateFriendModeSwitcher() {
   const switcher = document.getElementById('friend-mode-switcher');
-  const show = isOfflineFriend && (appMode === 'game' || appMode === '10x10' || appMode === '12x12');
+  const show = isOfflineFriend && !isOnlineMode && (appMode === 'game' || appMode === '10x10' || appMode === '12x12');
   switcher.classList.toggle('hidden', !show);
   if (!show) return;
   const active = appMode === '12x12' ? 12 : (appMode === '10x10' ? 10 : 8);
@@ -1294,15 +1271,7 @@ function getPseudoMoves8(board, r, c) {
     for (const item of rolled) {
       const tgt = board[item.toR] && board[item.toR][item.toC];
       if (!tgt || (tgt.color !== p.color && tgt.type !== 'k' && tgt.type !== 'q')) {
-        moves.push({
-          from: sqName(r, c),
-          to: sqName(item.toR, item.toC),
-          fromR: r,
-          fromC: c,
-          toR: item.toR,
-          toC: item.toC,
-          captured: tgt ? tgt.type : null
-        });
+        moves.push({ from: sqName(r, c), to: sqName(item.toR, item.toC), fromR: r, fromC: c, toR: item.toR, toC: item.toC, captured: tgt ? tgt.type : null });
       }
     }
   } else if (p.type === 'z') {
@@ -1352,7 +1321,7 @@ function onCustom8x8SquareClick(r, c, sq) {
     }
     turn10 = turn10 === 'w' ? 'b' : 'w';
     renderBoard();
-    if (isGameActive && !isOfflineFriend && turn10 !== playerColor) triggerAiMoveCustom8();
+    if (isGameActive && !isOfflineFriend && !isOnlineMode && turn10 !== playerColor) triggerAiMoveCustom8();
     return;
   }
   const p = b10[r][c];
@@ -1367,6 +1336,7 @@ function onCustom8x8SquareClick(r, c, sq) {
 }
 
 function triggerAiMoveCustom8() {
+  if (isOnlineMode) return;
   isAiThinking = true;
   updatePlayerBars();
   setTimeout(() => {
@@ -1499,6 +1469,7 @@ function renderMoveHistory10() {
    7. GAMEPLAY HANDLERS (Normal & 10x10)
 ============================================================================ */
 function startGame(fen = null, offlineFriend = false) {
+  isOnlineMode = false;
   game = fen ? new Chess(fen) : new Chess();
   isOfflineFriend = offlineFriend;
   if (offlineFriend) {
@@ -1527,7 +1498,7 @@ function startGame(fen = null, offlineFriend = false) {
   }
   switchView('game');
   renderMoveHistory();
-  if (!offlineFriend && game.turn() !== playerColor) triggerAiMove();
+  if (!offlineFriend && !isOnlineMode && game.turn() !== playerColor) triggerAiMove();
 }
 
 function onSquareClick(sq) {
@@ -1554,7 +1525,7 @@ function onSquareClick(sq) {
   renderBoard();
 }
 
-function executeMove(moveObj) {
+function executeMove(moveObj, fromRemote = false) {
   const m = game.move(moveObj);
   if (!m) return;
   lastMove = { from: m.from, to: m.to };
@@ -1563,7 +1534,7 @@ function executeMove(moveObj) {
   playSound(m.captured ? 'capture' : 'move');
   renderBoard();
   renderMoveHistory();
-  if (isOnlineMode) {
+  if (!fromRemote && isOnlineMode) {
     sendOnlineMessage({
       type: 'move8',
       move: { from: m.from, to: m.to, promotion: m.promotion || undefined }
@@ -1578,17 +1549,18 @@ function executeMove(moveObj) {
         showGameOverModal('Checkmate!', winner, '🏆');
       } else {
         const playerWon = game.turn() !== playerColor;
-        showGameOverModal(playerWon ? 'Checkmate! You Win' : 'Checkmate! You Lose', `vs ${selectedBot.name} (${selectedBot.elo})`, playerWon ? '🏆' : '💔');
+        showGameOverModal(playerWon ? 'Checkmate! You Win' : 'Checkmate! You Lose', isOnlineMode ? `vs ${onlineOpponentName}` : `vs ${selectedBot.name} (${selectedBot.elo})`, playerWon ? '🏆' : '💔');
       }
     } else {
       showGameOverModal('Draw', 'Stalemate or draw rule reached.', '🤝');
     }
     return;
   }
-  if (!isOfflineFriend && game.turn() !== playerColor) triggerAiMove();
+  if (!isOfflineFriend && !isOnlineMode && game.turn() !== playerColor) triggerAiMove();
 }
 
 function triggerAiMove() {
+  if (isOnlineMode) return;
   isAiThinking = true;
   updatePlayerBars();
   setTimeout(() => {
@@ -1769,7 +1741,7 @@ function initEditorUI() {
 }
 
 /* ============================================================================
-   9. BOT LIST & EVENT WIRING
+   9. BOT LIST, REAL CROSS-DEVICE ONLINE 1V1 & EVENT WIRING
 ============================================================================ */
 function renderBotList() {
   const container = document.getElementById('bot-list-container');
@@ -1799,9 +1771,7 @@ const customEloInput = document.getElementById('custom-bot-elo-input');
 document.getElementById('btn-toggle-custom-elo').addEventListener('click', () => {
   document.getElementById('custom-elo-panel').classList.toggle('hidden');
 });
-customEloSlider.addEventListener('input', () => {
-  customEloInput.value = customEloSlider.value;
-});
+customEloSlider.addEventListener('input', () => { customEloInput.value = customEloSlider.value; });
 customEloInput.addEventListener('change', () => {
   const clamped = Math.max(1, Math.min(3200, parseInt(customEloInput.value, 10) || 1500));
   customEloInput.value = clamped;
@@ -1820,30 +1790,25 @@ function updateBotSpotlight() {
   document.getElementById('setup-bot-desc').textContent = selectedBot.desc;
 }
 
-// Navigation
-document.getElementById('btn-header-logo').addEventListener('click', () => switchView('menu'));
-document.getElementById('btn-header-menu').addEventListener('click', () => switchView('menu'));
-
-function ensureOnlineChannel() {
-  if ('BroadcastChannel' in window && !onlineChannel) {
-    onlineChannel = new BroadcastChannel('chessx_online_v1');
-    onlineChannel.onmessage = (ev) => {
-      const data = ev.data;
-      if (!isOnlineMode || !data) return;
-      if (data.room && data.room !== onlineRoomCode) return;
-      if (data.target && data.target !== onlineSelfName) return;
-      handleIncomingOnlineData(data);
-    };
-  }
+function normalizeWsUrl(raw) {
+  let u = (raw || '').trim();
+  if (!u) return '';
+  if (u.startsWith('https://')) u = 'wss://' + u.slice(8);
+  if (u.startsWith('http://')) u = 'ws://' + u.slice(7);
+  return u.replace(/\/+$/, '');
 }
 
 function sendOnlineMessage(payload) {
-  const msg = { ...payload, room: onlineRoomCode, target: onlineOpponentName, sender: onlineSelfName };
-  if (onlineSocket && onlineSocket.readyState === WebSocket.OPEN) {
-    try { onlineSocket.send(JSON.stringify(msg)); } catch (e) {}
+  if (!onlineSocket || onlineSocket.readyState !== WebSocket.OPEN) {
+    document.getElementById('game-bot-chat').textContent = 'Not connected to backend server. Move not sent.';
+    return false;
   }
-  if (onlineChannel) {
-    try { onlineChannel.postMessage(msg); } catch (e) {}
+  const msg = { ...payload, room: onlineRoomCode, target: onlineOpponentName, sender: onlineSelfName };
+  try {
+    onlineSocket.send(JSON.stringify(msg));
+    return true;
+  } catch (e) {
+    return false;
   }
 }
 
@@ -1863,7 +1828,7 @@ function handleIncomingOnlineData(data) {
         updatePlayerBars();
       }
     }
-    document.getElementById('game-bot-chat').textContent = `Room ${onlineRoomCode} connected (${playerColor === 'w' ? 'White' : 'Black'}).`;
+    document.getElementById('game-bot-chat').textContent = `Connected to room ${onlineRoomCode} as ${playerColor === 'w' ? 'White' : 'Black'}.`;
   } else if (data.type === 'player_joined') {
     if (data.player && data.player.username) {
       onlineOpponentName = data.player.username;
@@ -1872,59 +1837,88 @@ function handleIncomingOnlineData(data) {
       updatePlayerBars();
     }
   } else if (data.type === 'move8' && appMode === 'game') {
-    const m = game.move(data.move);
-    if (m) {
-      lastMove = { from: m.from, to: m.to };
-      playSound(m.captured ? 'capture' : 'move');
-      renderBoard();
-      renderMoveHistory();
-    }
+    executeMove(data.move, true);
   } else if (data.type === 'move10' && (appMode === '10x10' || appMode === '12x12')) {
-    executeMove10(data.move, data.promoType, data.zenithForm);
+    executeMove10(data.move, data.promoType, data.zenithForm, true);
   } else if (data.type === 'resign') {
     isGameActive = false;
     showGameOverModal('You Won!', `${data.sender || onlineOpponentName} resigned.`, '🏆');
   } else if (data.type === 'rematch_accept') {
     startOnlineMatch(onlineSelfName, onlineOpponentName, boardSize10, playerColor, onlineRoomCode, true);
+  } else if (data.type === 'error') {
+    document.getElementById('game-bot-chat').textContent = `Server: ${data.message}`;
   }
 }
 
-function connectOnlineSocket(selfName, roomCode, size, color) {
-  if (onlineSocket) {
-    try { onlineSocket.close(); } catch (e) {}
-    onlineSocket = null;
-  }
-  if (!ONLINE_WS_URL) return;
-  try {
-    const sep = ONLINE_WS_URL.includes('?') ? '&' : '?';
-    const url = `${ONLINE_WS_URL}${sep}room=${encodeURIComponent(roomCode)}&username=${encodeURIComponent(selfName)}&size=${size}&color=${color}`;
+function connectOnlineSocket(wsBase, selfName, roomCode, size, color) {
+  return new Promise((resolve, reject) => {
+    if (onlineSocket) {
+      try { onlineSocket.close(); } catch (e) {}
+      onlineSocket = null;
+    }
+    onlineSocketConnected = false;
+    const sep = wsBase.includes('?') ? '&' : '?';
+    const url = `${wsBase}${sep}room=${encodeURIComponent(roomCode)}&username=${encodeURIComponent(selfName)}&size=${size}&color=${color}`;
+    let settled = false;
     const ws = new WebSocket(url);
     onlineSocket = ws;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try { ws.close(); } catch (e) {}
+        reject(new Error('Connection timed out (Render free servers can take ~45s to wake up).'));
+      }
+    }, 15000);
+
+    ws.onopen = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      onlineSocketConnected = true;
+      resolve(ws);
+    };
     ws.onmessage = (ev) => {
       try {
         const data = JSON.parse(ev.data);
         handleIncomingOnlineData(data);
       } catch (e) {}
     };
-    ws.onclose = () => {
-      if (isOnlineMode && onlineSocket === ws) {
-        document.getElementById('game-bot-chat').textContent = `Disconnected from room ${roomCode} (local tab sync active).`;
+    ws.onerror = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error('Could not connect to WebSocket server. Check your wss:// URL and Render logs.'));
       }
     };
-  } catch (e) {}
+    ws.onclose = () => {
+      onlineSocketConnected = false;
+      if (isOnlineMode && onlineSocket === ws) {
+        document.getElementById('game-bot-chat').textContent = `Disconnected from room ${roomCode}. Re-open Online to reconnect.`;
+      }
+    };
+  });
 }
 
-function startOnlineMatch(selfName, oppName, size, color, roomCode = 'default-room', skipSocketReset = false) {
+async function startOnlineMatch(selfName, oppName, size, color, roomCode, skipSocketReset = false) {
+  const wsBase = normalizeWsUrl(onlineWsUrl);
+  if (!wsBase) {
+    throw new Error('Enter your Render backend WSS URL (e.g. wss://your-service.onrender.com).');
+  }
+  onlineWsUrl = wsBase;
+  try { localStorage.setItem(STORAGE_WS_KEY, wsBase); } catch (e) {}
+
   isOnlineMode = true;
   isOfflineFriend = false;
+  isAiThinking = false;
   onlineSelfName = selfName;
   onlineOpponentName = oppName;
-  onlineRoomCode = roomCode || 'default-room';
+  onlineRoomCode = roomCode;
   playerColor = color;
   orientation = color;
-  ensureOnlineChannel();
+
   if (!skipSocketReset) {
-    connectOnlineSocket(selfName, onlineRoomCode, size, color);
+    await connectOnlineSocket(wsBase, selfName, roomCode, size, color);
   }
 
   if (size === 12 || size === 10) {
@@ -1936,14 +1930,13 @@ function startOnlineMatch(selfName, oppName, size, color, roomCode = 'default-ro
     legalTargets = [];
     lastMove = null;
     isGameActive = true;
-    isAiThinking = false;
     pendingZenithAwaken = null;
     rollDogTargetsForTurn(b10, turn10);
     document.getElementById('gameover-modal').classList.add('hidden');
     document.getElementById('game-bot-avatar').textContent = '🌐';
     document.getElementById('game-bot-name').textContent = oppName;
     document.getElementById('game-bot-elo').textContent = `(Chess ${size})`;
-    document.getElementById('game-bot-chat').textContent = `Connected as ${selfName} vs ${oppName} • Room ${onlineRoomCode}.`;
+    document.getElementById('game-bot-chat').textContent = `Live 1v1 • Room ${roomCode} • Waiting for opponent.`;
     switchView(size === 12 ? '12x12' : '10x10');
     renderMoveHistory10();
     return;
@@ -1954,15 +1947,18 @@ function startOnlineMatch(selfName, oppName, size, color, roomCode = 'default-ro
   legalTargets = [];
   lastMove = null;
   isGameActive = true;
-  isAiThinking = false;
   document.getElementById('gameover-modal').classList.add('hidden');
   document.getElementById('game-bot-avatar').textContent = '🌐';
   document.getElementById('game-bot-name').textContent = oppName;
   document.getElementById('game-bot-elo').textContent = '(Online)';
-  document.getElementById('game-bot-chat').textContent = `Connected as ${selfName} vs ${oppName} • Room ${onlineRoomCode}.`;
+  document.getElementById('game-bot-chat').textContent = `Live 1v1 • Room ${roomCode} • Waiting for opponent.`;
   switchView('game');
   renderMoveHistory();
 }
+
+// Navigation & Online Modal
+document.getElementById('btn-header-logo').addEventListener('click', () => { isOnlineMode = false; switchView('menu'); });
+document.getElementById('btn-header-menu').addEventListener('click', () => { isOnlineMode = false; switchView('menu'); });
 
 document.getElementById('btn-header-online').addEventListener('click', () => {
   document.getElementById('online-error').classList.add('hidden');
@@ -1971,24 +1967,47 @@ document.getElementById('btn-header-online').addEventListener('click', () => {
 document.getElementById('btn-close-online-modal').addEventListener('click', () => {
   document.getElementById('online-modal').classList.add('hidden');
 });
-document.getElementById('btn-start-online-game').addEventListener('click', () => {
-  const selfName = (document.getElementById('online-self-username').value || 'Player').trim();
+document.getElementById('btn-start-online-game').addEventListener('click', async () => {
+  const wsInput = DEFAULT_ONLINE_WS_URL;
+  const selfName = (document.getElementById('online-self-username').value || '').trim();
   const oppName = (document.getElementById('online-opponent-username').value || '').trim();
-  const roomCode = (document.getElementById('online-room-code').value || '').trim() || selfName;
+  const roomCode = (document.getElementById('online-room-code').value || '').trim();
   const errEl = document.getElementById('online-error');
-  if (!oppName) {
-    errEl.textContent = 'Please enter a username for the player you want to challenge.';
+  const btn = document.getElementById('btn-start-online-game');
+
+  if (!wsInput) {
+    errEl.textContent = 'Missing default Render WSS URL.';
     errEl.classList.remove('hidden');
     return;
   }
+  if (!selfName || !oppName || !roomCode) {
+    errEl.textContent = 'Enter your username, opponent username, and a shared room code.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
   errEl.classList.add('hidden');
+  onlineWsUrl = wsInput;
   const size = parseInt(document.getElementById('online-board-size').value, 10) || 8;
   const color = document.getElementById('online-color').value === 'b' ? 'b' : 'w';
-  document.getElementById('online-modal').classList.add('hidden');
-  startOnlineMatch(selfName, oppName, size, color, roomCode);
+
+  btn.disabled = true;
+  btn.textContent = 'Connecting...';
+  try {
+    await startOnlineMatch(selfName, oppName, size, color, roomCode);
+    document.getElementById('online-modal').classList.add('hidden');
+  } catch (err) {
+    errEl.textContent = err.message || 'Failed to connect to backend.';
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Connect & Challenge Player';
+  }
 });
-document.getElementById('btn-menu-custom').addEventListener('click', () => { loadFenIntoEditor(game.fen()); switchView('editor'); });
+
+document.getElementById('btn-menu-custom').addEventListener('click', () => { isOnlineMode = false; loadFenIntoEditor(game.fen()); switchView('editor'); });
 document.getElementById('btn-menu-10x10').addEventListener('click', () => {
+  isOnlineMode = false;
   setupBoardSize = 10;
   document.getElementById('btn-setup-10x10').className = 'px-3 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold transition';
   document.getElementById('btn-setup-8x8').className = 'px-3 py-1.5 rounded-lg bg-[#312e2b] text-neutral-300 text-xs font-bold transition';
@@ -1996,6 +2015,7 @@ document.getElementById('btn-menu-10x10').addEventListener('click', () => {
   switchView('setup');
 });
 document.getElementById('btn-menu-12x12').addEventListener('click', () => {
+  isOnlineMode = false;
   setupBoardSize = 12;
   document.getElementById('btn-setup-12x12').className = 'px-3 py-1.5 rounded-lg bg-fuchsia-600 text-white text-xs font-bold transition';
   document.getElementById('btn-setup-8x8').className = 'px-3 py-1.5 rounded-lg bg-[#312e2b] text-neutral-300 text-xs font-bold transition';
@@ -2003,6 +2023,7 @@ document.getElementById('btn-menu-12x12').addEventListener('click', () => {
   switchView('setup');
 });
 document.getElementById('btn-menu-friend').addEventListener('click', () => {
+  isOnlineMode = false;
   if (setupBoardSize === 12) init10x10Game(null, 'w', true, 12);
   else if (setupBoardSize === 10) init10x10Game(null, 'w', true, 10);
   else startGame(null, true);
@@ -2035,6 +2056,7 @@ document.getElementById('btn-setup-edit').addEventListener('click', () => {
   switchView('editor');
 });
 document.getElementById('btn-game-edit').addEventListener('click', () => {
+  isOnlineMode = false;
   if (appMode === '12x12') load10x10IntoEditor(b10, turn10, 12);
   else if (appMode === '10x10') load10x10IntoEditor(b10, turn10, 10);
   else loadFenIntoEditor(game.fen());
@@ -2099,6 +2121,7 @@ document.getElementById('btn-editor-play').addEventListener('click', () => {
 
   errEl.classList.add('hidden');
   if (hasZenith) {
+    isOnlineMode = false;
     isCustom8x8Zenith = true;
     b10 = editorBoard.map(row => row.map(p => p ? { ...p } : null));
     turn10 = turnVal;
@@ -2133,6 +2156,11 @@ document.getElementById('btn-editor-play').addEventListener('click', () => {
   startGame(fen, offlineFriend);
 });
 document.getElementById('btn-new-game').addEventListener('click', () => {
+  if (isOnlineMode) {
+    sendOnlineMessage({ type: 'rematch_accept' });
+    startOnlineMatch(onlineSelfName, onlineOpponentName, boardSize10, playerColor, onlineRoomCode, true);
+    return;
+  }
   if (isOfflineFriend) {
     if (appMode === '12x12') init10x10Game(null, 'w', true, 12);
     else if (appMode === '10x10') init10x10Game(null, 'w', true, 10);
@@ -2159,7 +2187,7 @@ document.getElementById('btn-resign').addEventListener('click', () => {
 // Game controls
 document.getElementById('btn-flip').addEventListener('click', () => { orientation = orientation === 'w' ? 'b' : 'w'; renderBoard(); });
 document.getElementById('btn-undo').addEventListener('click', () => {
-  if (is10x10Mode || !isGameActive || isAiThinking) return;
+  if (isOnlineMode || is10x10Mode || !isGameActive || isAiThinking) return;
   game.undo();
   if (!isOfflineFriend && game.turn() !== playerColor) game.undo();
   selectedSquare = null; legalTargets = []; lastMove = null;
@@ -2170,20 +2198,26 @@ document.getElementById('btn-undo').addEventListener('click', () => {
 document.querySelectorAll('.zenith-choice-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     if (!pendingZenithAwaken) return;
+    const zform = btn.dataset.zform;
     pendingZenithAwaken.p.awakened = true;
-    pendingZenithAwaken.p.form = btn.dataset.zform;
+    pendingZenithAwaken.p.form = zform;
     pendingZenithAwaken = null;
     document.getElementById('zenith-modal').classList.add('hidden');
     turn10 = turn10 === 'w' ? 'b' : 'w';
     rollDogTargetsForTurn(b10, turn10);
     renderBoard();
-    if (isGameActive && !isOfflineFriend && turn10 !== playerColor) triggerAiMove10();
+    if (isGameActive && !isOfflineFriend && !isOnlineMode && turn10 !== playerColor) triggerAiMove10();
   });
 });
 
 // Game over modal buttons
 document.getElementById('btn-modal-rematch').addEventListener('click', () => {
   document.getElementById('gameover-modal').classList.add('hidden');
+  if (isOnlineMode) {
+    sendOnlineMessage({ type: 'rematch_accept' });
+    startOnlineMatch(onlineSelfName, onlineOpponentName, boardSize10, playerColor, onlineRoomCode, true);
+    return;
+  }
   if (appMode === '12x12') init10x10Game(null, 'w', isOfflineFriend, 12);
   else if (appMode === '10x10') init10x10Game(null, 'w', isOfflineFriend, 10);
   else startGame(null, isOfflineFriend);
